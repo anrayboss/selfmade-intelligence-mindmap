@@ -1,6 +1,4 @@
 // Override d3.linkHorizontal to support toggling between straight lines and curves
-// useNativeLayout: 一鍵展開時暫時切回 D3 flextree 原生佈局，避免 redistributeY 均勻間距在子節點多時造成重疊
-window.useNativeLayout = false;
 
 (function () {
   const originalLinkHorizontal = d3.linkHorizontal;
@@ -239,14 +237,15 @@ function toggleExpandAll() {
     isAllExpanded = false;
   } else {
     setAllNodesFold(mm.state.data, 0);
-    // 展開所有節點時切回原生 flextree 佈局，讓父節點依子節點數量自然撐開，避免重疊
-    window.useNativeLayout = true;
-    const renderResult = mm.renderData();
-    const restoreLayout = () => { window.useNativeLayout = false; };
-    if (renderResult && typeof renderResult.then === 'function') {
-      renderResult.then(restoreLayout);
+    // 直接換掉 _relayout 函數指針：這次 renderData 使用原生 flextree 佈局
+    // 原生 flextree 會依子節點數量自動撐開垂直空間，節點不會重疊
+    if (window._markmapNativeRelayout) {
+      const savedRelayout = mm._relayout;
+      mm._relayout = window._markmapNativeRelayout;
+      mm.renderData();
+      mm._relayout = savedRelayout;
     } else {
-      restoreLayout();
+      mm.renderData();
     }
     setExpandState(btn, true);
     setExpandState(mobileBtn, true);
@@ -578,11 +577,11 @@ function initMarkmap() {
   //   Step 1 - 重新分配 Y 座標為均勻間距（消除 D3 flextree 因 subtree 高度撐開垂直的副作用）
   //   Step 2 - 只把 X 軸向右拉伸到指定 gap
   const _origRelayout = mm._relayout.bind(mm);
+  // 暴露到 window，讓 toggleExpandAll 可以直接存取原生佈局函數
+  window._markmapNativeRelayout = _origRelayout;
   mm._relayout = function () {
     _origRelayout();
     if (!this.state.data) return;
-    // 一鍵展開時跳過自訂均勻佈局，讓 D3 flextree 原生算法處理（避免節點重疊）
-    if (window.useNativeLayout) return;
     const spacingV = this.options.spacingVertical || 10;
 
     // Step 1: 均勻重排 Y，每個節點的子節點以固定間距排列在父節點上下
