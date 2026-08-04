@@ -13,7 +13,7 @@
 | 功能 | 說明 |
 |------|------|
 | **即時雙欄編輯** | 左側 Markdown 編輯器即時同步右側心智圖 |
-| **雙向游標連動** | 編輯器游標移到哪，心智圖就高亮並置中對應節點；反之亦然 |
+| **游標焦點連動** | 編輯器游標移到哪，心智圖就反白強調對應節點；反之亦然 |
 | **折疊狀態保留** | 編輯文字時，展開/收合狀態完整保留，不自動重置 |
 | **Undo / Redo** | 多步驟復原與重做，含折疊狀態快照 |
 | **右鍵選單** | 新增子節點、同層節點、獨立根主題、刪除節點 |
@@ -33,14 +33,10 @@
 intelligence-mindmap/
 ├── README.md
 ├── 智能互動心智圖/          # 課程大綱心智圖（模組化版本）
-│   ├── 可編輯心智圖.html    # HTML 入口
+│   ├── index.html    # HTML 入口
 │   ├── script.js            # D3 覆寫 + 所有控制邏輯
 │   ├── style.css            # 滾動條、響應式樣式
 │   └── 開發 log.md          # 詳細開發歷程紀錄
-└── Akasha檔案結構圖/        # 雲端硬碟結構視覺化（進階版本）
-    ├── index.html
-    ├── script.js            # 含 undo/redo、_relayout override、互斥展開
-    └── style.css
 ```
 
 ---
@@ -54,42 +50,13 @@ intelligence-mindmap/
 
 ---
 
-## 🔧 核心技術挑戰
-
-### 1. 腳本載入順序問題
-覆寫 `d3.linkHorizontal` 以支援直角折線，必須在 D3 載入後、`markmap-view` 初始化前插入，才能在 Markmap 編譯路徑產生器時生效。解法是將覆寫腳本置於 `<head>` 中兩個 CDN 之間。
-
-### 2. Markmap fold 狀態被 `setData` 重置
-`mm.setData()` 內部會遍歷並強制套用 `initialExpandLevel` 重置所有節點的 `fold` 標記。解法是在 `setData` **之後**，直接對 `mm.state.data` 寫入折疊快照，再呼叫 `mm.renderData()` 刷新渲染。
-
-```javascript
-// ❌ 在 setData 之前 restore 無效
-restoreFoldState(root, snapshot);
-mm.setData(root);
-
-// ✅ 正確做法：setData 之後覆寫實例狀態
-mm.setData(root);
-restoreFoldState(mm.state.data, snapshot);
-mm.renderData();
-```
-
-### 3. `_relayout` 覆寫
-Akasha 版本透過覆寫 `mm._relayout`，將 D3 flextree 的可變高度垂直分佈替換為固定行距均勻排列，並在一鍵展開時自動切回原生佈局避免重疊。
-
----
-
 ## 🚀 使用方式
 
-直接用瀏覽器開啟 `.html` 檔案即可，**無需安裝任何依賴**，所有資源均透過 CDN 載入。
+直接用瀏覽器開啟 `.html` 檔案即可，**無需安裝任何依賴套件**，所有資源均透過 CDN 載入。
 
 ```bash
-# Clone 專案
-git clone https://github.com/your-username/intelligence-mindmap.git
-
 # 直接開啟
 open 智能互動心智圖/可編輯心智圖.html
-# 或
-open Akasha檔案結構圖/index.html
 ```
 
 ---
@@ -98,7 +65,3 @@ open Akasha檔案結構圖/index.html
 
 完整的需求演進、踩坑紀錄與解決方案詳見：
 - [智能互動心智圖/開發 log.md](./智能互動心智圖/開發%20log.md)
-
----
-
-*Built with AI-assisted development (Vibe Coding) · 2026*
