@@ -834,9 +834,9 @@ function menuDeleteNode() {
 
 let timeout;
 
-let lastSplitPercent = 50;
+let lastSplitPercent = 30;  // 雙欄模式預設：編輯區 30%，心智圖 70%
 let lastSplitPercentMobile = 50;
-let activeViewMode = 'split';
+let activeViewMode = 'map'; // 預設開啟心智圖模式
 
 function isMobileView() {
     return window.innerWidth < 768;
@@ -1328,6 +1328,7 @@ window.onload = () => {
     formatEditorHeadings();
     initMarkmap();
     setupDragBar();
+    switchView(activeViewMode); // 套用預設視圖（心智圖模式）
     // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 鍵盤快捷鍵
     document.addEventListener('keydown', (e) => {
         const tag = (e.target.tagName || '').toLowerCase();
