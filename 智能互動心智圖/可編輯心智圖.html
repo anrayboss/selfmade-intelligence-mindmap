@@ -61,6 +61,37 @@
                 </button>
             </div>
             <div class="h-6 w-px bg-slate-200 dark:bg-slate-700"></div>
+            <!-- Search Input (Desktop) -->
+            <div class="relative w-36 lg:w-52 shrink-0">
+                <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
+                    <i class="fa-solid fa-magnifying-glass text-slate-400 text-[10px]"></i>
+                </span>
+                <input type="text" id="desktop-search-input" placeholder="搜尋節點..." onkeydown="handleSearchKeydown(event)"
+                    oninput="handleSearchInput(event)"
+                    class="block w-full pl-7 pr-16 py-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-lg text-[11px] focus:outline-none focus:ring-2 focus:ring-indigo-500/50 text-slate-800 dark:text-slate-200">
+                <div id="desktop-search-status" class="hidden absolute right-10 inset-y-0 flex items-center text-[9px] pointer-events-none select-none"></div>
+                <div class="absolute inset-y-0 right-0 pr-1.5 flex items-center space-x-0.5">
+                    <button onclick="navigateSearch(-1)" title="上一個"
+                        class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5">
+                        <i class="fa-solid fa-chevron-up text-[9px]"></i>
+                    </button>
+                    <button onclick="navigateSearch(1)" title="下一個"
+                        class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5">
+                        <i class="fa-solid fa-chevron-down text-[9px]"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="h-6 w-px bg-slate-200 dark:bg-slate-700"></div>
+            <!-- Undo / Redo -->
+            <button id="btn-undo" onclick="undo()" title="復原 (Ctrl+Z)" disabled
+                class="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center space-x-1.5 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed">
+                <i class="fa-solid fa-arrow-rotate-left"></i><span>復原</span>
+            </button>
+            <button id="btn-redo" onclick="redo()" title="重做 (Ctrl+Y)" disabled
+                class="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center space-x-1.5 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed">
+                <i class="fa-solid fa-arrow-rotate-right"></i><span>重做</span>
+            </button>
+            <div class="h-6 w-px bg-slate-200 dark:bg-slate-700"></div>
             <button onclick="zoomFit()" title="置中縮放"
                 class="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center space-x-1.5 shadow-sm">
                 <i class="fa-solid fa-compress"></i><span>重設縮放</span>
@@ -528,6 +559,43 @@
                     <button id="mobile-btn-view-map" onclick="switchView('map'); toggleMobileMenu();"
                         class="py-1.5 rounded-md text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex flex-col items-center justify-center">
                         <i class="fa-solid fa-expand mb-0.5"></i>心智圖
+                    </button>
+                </div>
+            </div>
+            <div class="h-px bg-slate-200 dark:bg-slate-700 my-2"></div>
+            <!-- Search (Mobile) -->
+            <div class="space-y-2">
+                <span class="text-xs text-slate-400 font-semibold block uppercase tracking-wider">搜尋</span>
+                <div class="relative">
+                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                        <i class="fa-solid fa-magnifying-glass text-slate-400 text-[11px]"></i>
+                    </span>
+                    <input type="text" id="mobile-search-input" placeholder="輸字搜尋..." onkeydown="handleSearchKeydown(event)"
+                        oninput="handleSearchInput(event)"
+                        class="block w-full pl-8 pr-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-lg text-[12px] focus:outline-none focus:ring-2 focus:ring-indigo-500/50 text-slate-800 dark:text-slate-200">
+                </div>
+                <div class="flex space-x-2">
+                    <button onclick="navigateSearch(-1)" class="flex-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 px-3 py-2 rounded-lg text-xs font-medium transition flex items-center justify-center space-x-1">
+                        <i class="fa-solid fa-chevron-up"></i><span>上一個</span>
+                    </button>
+                    <button onclick="navigateSearch(1)" class="flex-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 px-3 py-2 rounded-lg text-xs font-medium transition flex items-center justify-center space-x-1">
+                        <i class="fa-solid fa-chevron-down"></i><span>下一個</span>
+                    </button>
+                </div>
+                <div id="mobile-search-status" class="hidden text-[11px] select-none"></div>
+            </div>
+            <div class="h-px bg-slate-200 dark:bg-slate-700 my-2"></div>
+            <!-- History operations -->
+            <div class="space-y-3">
+                <span class="text-xs text-slate-400 font-semibold block uppercase tracking-wider">歷程操作</span>
+                <div class="grid grid-cols-2 gap-2">
+                    <button id="mobile-btn-undo" onclick="undo(); toggleMobileMenu();" disabled
+                        class="w-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 px-4 py-2.5 rounded-lg text-xs font-medium transition flex items-center justify-center space-x-2.5 disabled:opacity-40 disabled:cursor-not-allowed">
+                        <i class="fa-solid fa-arrow-rotate-left"></i><span>復原</span>
+                    </button>
+                    <button id="mobile-btn-redo" onclick="redo(); toggleMobileMenu();" disabled
+                        class="w-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 px-4 py-2.5 rounded-lg text-xs font-medium transition flex items-center justify-center space-x-2.5 disabled:opacity-40 disabled:cursor-not-allowed">
+                        <i class="fa-solid fa-arrow-rotate-right"></i><span>重做</span>
                     </button>
                 </div>
             </div>

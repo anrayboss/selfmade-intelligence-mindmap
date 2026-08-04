@@ -236,7 +236,15 @@ function toggleExpandAll() {
         isAllExpanded = false;
     } else {
         setAllNodesFold(mm.state.data, 0);
-        mm.renderData();
+        // 直接換掉 _relayout 函數指針，確保展開時使用原生 flextree 佈局，節點不重疊
+        if (window._markmapNativeRelayout) {
+            const savedRelayout = mm._relayout;
+            mm._relayout = window._markmapNativeRelayout;
+            mm.renderData();
+            mm._relayout = savedRelayout;
+        } else {
+            mm.renderData();
+        }
         setExpandState(btn, true);
         setExpandState(mobileBtn, true);
         isAllExpanded = true;
@@ -277,6 +285,17 @@ function decodeHTMLEntities(text) {
 }
 
 let lastActiveNode = null;
+
+// --- 歷程控制狀態 ---
+let historyStack = [];
+let historyIndex = -1;
+let isApplyingHistory = false;
+
+// --- 搜尋功能狀態 ---
+let searchResults = [];
+let searchResultIndex = -1;
+let currentSearchKeyword = "";
+let searchDebounceTimeout;
 
 function findActiveNodeForLine(lineIndex) {
     if (!mm || !mm.state.data) return null;
@@ -320,13 +339,33 @@ function unfoldAncestors(targetNode) {
     findPath(mm.state.data, []);
 
     let updated = false;
-    for (let i = 0; i < path.length - 1; i++) {
+
+    // 展開所有祖先節點以及目標節點本身
+    for (let i = 0; i < path.length; i++) {
         if (!path[i].payload) path[i].payload = {};
         if (path[i].payload.fold !== 0) {
             path[i].payload.fold = 0;
             updated = true;
         }
     }
+
+    // 同層級節點互斥：將路徑上每個節點的兄弟節點折疊
+    for (let i = 1; i < path.length; i++) {
+        const parent = path[i - 1];
+        const currentNode = path[i];
+        if (parent && parent.children) {
+            parent.children.forEach(sibling => {
+                if (sibling !== currentNode && sibling.children && sibling.children.length > 0) {
+                    if (!sibling.payload) sibling.payload = {};
+                    if (sibling.payload.fold !== 1) {
+                        sibling.payload.fold = 1;
+                        updated = true;
+                    }
+                }
+            });
+        }
+    }
+
     return updated;
 }
 
@@ -379,6 +418,9 @@ function initMarkmap() {
         },
         style: currentStyle
     });
+
+    // 暴露原生 _relayout，讓 toggleExpandAll 可以臨時切回原生 flextree 佈局（展開全部時不重疊）
+    window._markmapNativeRelayout = mm._relayout.bind(mm);
 
     // Try to get Transformer from markmap-lib
     if (window.markmap && window.markmap.Transformer) {
@@ -459,6 +501,9 @@ function updateMarkmap(isFirstLoad = false) {
     if (isFirstLoad) mm.fit();
 
     resetExpandButton();
+
+    // 非首次載入且非 undo/redo 操作時，記錄到歷程堆疊
+    if (!isFirstLoad && !isApplyingHistory) pushState();
 }
 
 function setupEditEvents() {
@@ -573,6 +618,8 @@ function setupEditEvents() {
                 mm.setHighlight(d);
             }
         }
+        // 點擊折疊/展開圓圈後，延遲檢查折疊狀態是否改變，若是則推入歷程
+        setTimeout(checkAndPushFoldChange, 200);
     }, true);
 }
 
@@ -1044,8 +1091,257 @@ document.addEventListener('click', (e) => {
     }
 });
 
+// ============================================================
+// 歷程控制 (Undo / Redo)
+// ============================================================
+
+function pushState() {
+    if (!mm || !mm.state.data || isApplyingHistory) return;
+    const text = document.querySelector('#editor').value;
+    const folds = saveFoldState(mm.state.data);
+    const newState = { text, folds: JSON.parse(JSON.stringify(folds)) };
+    if (historyIndex >= 0 && statesAreEqual(historyStack[historyIndex], newState)) return;
+    historyStack = historyStack.slice(0, historyIndex + 1);
+    historyStack.push(newState);
+    historyIndex = historyStack.length - 1;
+    updateUndoRedoButtons();
+}
+
+function statesAreEqual(s1, s2) {
+    if (!s1 || !s2) return false;
+    if (s1.text !== s2.text) return false;
+    const keys1 = Object.keys(s1.folds);
+    const keys2 = Object.keys(s2.folds);
+    if (keys1.length !== keys2.length) return false;
+    for (const k of keys1) { if (s1.folds[k] !== s2.folds[k]) return false; }
+    return true;
+}
+
+function undo() {
+    if (historyIndex > 0) {
+        historyIndex--;
+        restoreHistoryState(historyStack[historyIndex]);
+    }
+}
+
+function redo() {
+    if (historyIndex < historyStack.length - 1) {
+        historyIndex++;
+        restoreHistoryState(historyStack[historyIndex]);
+    }
+}
+
+function restoreHistoryState(state) {
+    if (!state) return;
+    isApplyingHistory = true;
+    const editor = document.querySelector('#editor');
+    if (editor.value !== state.text) {
+        editor.value = state.text;
+        updateMarkmapWithFolds(state.folds);
+    } else {
+        restoreFoldState(mm.state.data, state.folds);
+        mm.renderData();
+        updateUndoRedoButtons();
+        isApplyingHistory = false;
+    }
+}
+
+function updateMarkmapWithFolds(folds) {
+    if (!mm) return;
+    const markdown = document.querySelector('#editor').value;
+    let root;
+    if (transformer) {
+        const result = transformer.transform(markdown);
+        root = result.root;
+    } else {
+        root = buildMarkmapData(parseMarkdown(markdown));
+    }
+    alignNodesWithLines(root, markdown);
+    lastActiveNode = null;
+    mm.setData(root);
+    restoreFoldState(mm.state.data, folds);
+    mm.renderData();
+    updateUndoRedoButtons();
+    isApplyingHistory = false;
+}
+
+function updateUndoRedoButtons() {
+    const btnUndo = document.getElementById('btn-undo');
+    const btnRedo = document.getElementById('btn-redo');
+    const mobUndo = document.getElementById('mobile-btn-undo');
+    const mobRedo = document.getElementById('mobile-btn-redo');
+    const canUndo = historyIndex > 0;
+    const canRedo = historyIndex < historyStack.length - 1;
+    if (btnUndo) btnUndo.disabled = !canUndo;
+    if (btnRedo) btnRedo.disabled = !canRedo;
+    if (mobUndo) { mobUndo.disabled = !canUndo; mobUndo.style.opacity = canUndo ? '1' : '0.4'; }
+    if (mobRedo) { mobRedo.disabled = !canRedo; mobRedo.style.opacity = canRedo ? '1' : '0.4'; }
+}
+
+function checkAndPushFoldChange() {
+    if (!mm || !mm.state.data || isApplyingHistory) return;
+    const currentFolds = saveFoldState(mm.state.data);
+    const lastFolds = historyIndex >= 0 ? historyStack[historyIndex].folds : {};
+    if (JSON.stringify(currentFolds) !== JSON.stringify(lastFolds)) pushState();
+}
+
+function findParentNode(root, target) {
+    if (!root || !root.children) return null;
+    if (root.children.includes(target)) return root;
+    for (const child of root.children) {
+        const p = findParentNode(child, target);
+        if (p) return p;
+    }
+    return null;
+}
+
+function autoCollapseSiblings(targetNode) {
+    if (!mm || !mm.state.data || !targetNode) return;
+    const parent = findParentNode(mm.state.data, targetNode);
+    if (!parent || !parent.children) return;
+    parent.children.forEach(sibling => {
+        if (sibling !== targetNode && sibling.children && sibling.children.length > 0) {
+            if (!sibling.payload) sibling.payload = {};
+            sibling.payload.fold = 1;
+        }
+    });
+}
+
+// ============================================================
+// 搜尋功能
+// ============================================================
+
+function focusEditorOnNode(node) {
+    if (!node || node.lineIndex === undefined) return;
+    const editor = document.querySelector('#editor');
+    if (!editor) return;
+    const lines = editor.value.split('\n');
+    let charIndex = 0;
+    for (let i = 0; i < node.lineIndex; i++) {
+        charIndex += lines[i].length + 1;
+    }
+    editor.focus();
+    editor.setSelectionRange(charIndex, charIndex + lines[node.lineIndex].length);
+    const lineHeight = 24;
+    editor.scrollTop = node.lineIndex * lineHeight - editor.clientHeight / 2;
+}
+
+function performSearch(keyword, direction = 1) {
+    if (!mm || !mm.state.data) return;
+    keyword = keyword.trim().toLowerCase();
+    const desktopInput = document.getElementById('desktop-search-input');
+    const mobileInput = document.getElementById('mobile-search-input');
+    if (desktopInput && desktopInput.value !== keyword) desktopInput.value = keyword;
+    if (mobileInput && mobileInput.value !== keyword) mobileInput.value = keyword;
+    if (!keyword) {
+        searchResults = [];
+        searchResultIndex = -1;
+        currentSearchKeyword = "";
+        updateSearchUIStatus("");
+        return;
+    }
+    if (keyword !== currentSearchKeyword) {
+        currentSearchKeyword = keyword;
+        searchResults = [];
+        function walk(node) {
+            if (!node) return;
+            if (node.content) {
+                const decoded = decodeHTMLEntities(node.content).toLowerCase();
+                if (decoded.includes(keyword)) searchResults.push(node);
+            }
+            if (node.children) node.children.forEach(walk);
+        }
+        walk(mm.state.data);
+        searchResults.sort((a, b) => {
+            const lineA = a.lineIndex !== undefined ? a.lineIndex : 0;
+            const lineB = b.lineIndex !== undefined ? b.lineIndex : 0;
+            return lineA - lineB;
+        });
+        searchResultIndex = searchResults.length > 0 ? 0 : -1;
+    } else {
+        if (searchResults.length > 0) {
+            searchResultIndex = (searchResultIndex + direction + searchResults.length) % searchResults.length;
+        }
+    }
+    if (searchResults.length > 0) {
+        const targetNode = searchResults[searchResultIndex];
+        updateSearchUIStatus(`${searchResultIndex + 1} / ${searchResults.length}`, true);
+        const wasFolded = unfoldAncestors(targetNode);
+        if (wasFolded) {
+            mm.renderData().then(() => { mm.setHighlight(targetNode); mm.centerNode(targetNode); });
+        } else {
+            mm.setHighlight(targetNode);
+            mm.centerNode(targetNode);
+        }
+        focusEditorOnNode(targetNode);
+    } else {
+        updateSearchUIStatus("找不到結果", false);
+    }
+}
+
+function updateSearchUIStatus(text, hasResults = false) {
+    const desktopStatus = document.getElementById('desktop-search-status');
+    const mobileStatus = document.getElementById('mobile-search-status');
+    if (desktopStatus) {
+        desktopStatus.innerText = text;
+        if (text) {
+            desktopStatus.classList.remove('hidden');
+            desktopStatus.className = `absolute right-10 inset-y-0 flex items-center text-[10px] pointer-events-none select-none font-semibold bg-white dark:bg-slate-800 px-1 ${
+                hasResults ? 'text-indigo-600 dark:text-indigo-400' : 'text-rose-500'
+            }`;
+        } else {
+            desktopStatus.classList.add('hidden');
+        }
+    }
+    if (mobileStatus) {
+        mobileStatus.innerText = text;
+        if (text) {
+            mobileStatus.classList.remove('hidden');
+            mobileStatus.className = `text-[11px] mt-1 font-semibold ${hasResults ? 'text-indigo-600 dark:text-indigo-400' : 'text-rose-500'}`;
+        } else {
+            mobileStatus.classList.add('hidden');
+        }
+    }
+}
+
+function navigateSearch(direction) {
+    const keyword = document.getElementById('desktop-search-input')?.value || document.getElementById('mobile-search-input')?.value || "";
+    performSearch(keyword, direction);
+}
+
+function handleSearchKeydown(event) {
+    if (event.key === 'Enter') performSearch(event.target.value, 1);
+}
+
+function handleSearchInput(event) {
+    clearTimeout(searchDebounceTimeout);
+    const keyword = event.target.value;
+    searchDebounceTimeout = setTimeout(() => {
+        currentSearchKeyword = "";
+        performSearch(keyword, 0);
+    }, 300);
+}
+
+// ============================================================
+
 window.onload = () => {
     formatEditorHeadings();
     initMarkmap();
     setupDragBar();
+    // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 鍵盤快捷鍵
+    document.addEventListener('keydown', (e) => {
+        const tag = (e.target.tagName || '').toLowerCase();
+        if (tag === 'input') return; // 搜尋列內不攔截
+        if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+            e.preventDefault();
+            undo();
+        } else if (e.ctrlKey && (
+            (e.shiftKey && e.key.toLowerCase() === 'z') ||
+            e.key.toLowerCase() === 'y'
+        )) {
+            e.preventDefault();
+            redo();
+        }
+    });
+    setTimeout(pushState, 600); // 初始狀態記錄在 historyStack[0]，作為基線
 };
