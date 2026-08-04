@@ -32,11 +32,10 @@
 ```
 intelligence-mindmap/
 ├── README.md
-├── 智能互動心智圖/          # 課程大綱心智圖（模組化版本）
-│   ├── index.html    # HTML 入口
-│   ├── script.js            # D3 覆寫 + 所有控制邏輯
-│   ├── style.css            # 滾動條、響應式樣式
-│   └── 開發 log.md          # 詳細開發歷程紀錄
+│── index.html    # HTML 入口
+│── script.js     # D3 覆寫 + 所有控制邏輯
+│── style.css     # 滾動條、響應式樣式
+│── 開發 log.md   # 詳細開發歷程紀錄
 ```
 
 ---
