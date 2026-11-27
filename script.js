@@ -1483,7 +1483,14 @@ async function saveMindmapToFile() {
             body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setSaveStatus('✅ 已儲存', 'success', 3000);
+        const result = await res.json().catch(() => ({}));
+        if (result.mdError) {
+            setSaveStatus('⚠️ JSON 已存，.md 同步失敗', 'error', 4000);
+        } else if (result.mdPath) {
+            setSaveStatus('✅ 已儲存 (含 .md)', 'success', 3000);
+        } else {
+            setSaveStatus('✅ 已儲存', 'success', 3000);
+        }
     } catch {
         setSaveStatus('⚠️ 僅限本機 npm run dev 模式寫檔', 'error', 4000);
     }

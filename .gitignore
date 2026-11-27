@@ -15,6 +15,10 @@ desktop.ini
 node_modules/
 dist/
 
+# Environment
+.env
+.env.local
+
 # Temporary
 *.tmp
 *.bak
