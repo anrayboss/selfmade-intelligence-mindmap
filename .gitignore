@@ -11,6 +11,10 @@ desktop.ini
 # Logs
 *.log
 
+# Dependencies & Build
+node_modules/
+dist/
+
 # Temporary
 *.tmp
 *.bak

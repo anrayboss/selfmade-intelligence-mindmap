@@ -32,6 +32,20 @@
     cursor: pointer;
 }
 
+.editable-meta {
+    border-bottom: 1px dashed transparent;
+}
+
+.editable-meta:hover {
+    background-color: rgba(99, 102, 241, 0.1);
+    border-bottom-color: rgba(99, 102, 241, 0.5);
+}
+
+.dark .editable-meta:hover {
+    background-color: rgba(129, 140, 248, 0.16);
+    border-bottom-color: rgba(129, 140, 248, 0.6);
+}
+
 @media (max-width: 767px) {
     main {
         flex-direction: column !important;

@@ -504,6 +504,9 @@ function updateMarkmap(isFirstLoad = false) {
 
     // 非首次載入且非 undo/redo 操作時，記錄到歷程堆疊
     if (!isFirstLoad && !isApplyingHistory) pushState();
+
+    // 非首次載入時自動排程存檔
+    if (!isFirstLoad) scheduleAutoSave();
 }
 
 function setupEditEvents() {
@@ -1026,13 +1029,25 @@ function zoomIn() { mm.rescale(1.25); }
 function zoomOut() { mm.rescale(0.8); }
 function zoomFit() { mm.fit(); }
 
+function getExportBaseName() {
+    const editor = document.querySelector('#editor');
+    const firstH1Match = editor ? editor.value.match(/^#\s+(.+)$/m) : null;
+    const rawName = (
+        mindmapMeta.headerTitle ||
+        mindmapMeta.pageTitle ||
+        (firstH1Match ? firstH1Match[1] : '') ||
+        'mindmap'
+    ).trim();
+    return rawName.replace(/[\\/:*?"<>|]/g, '_') || 'mindmap';
+}
+
 function exportMarkdown() {
     const text = document.querySelector('#editor').value;
     const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = '陳仲豪行銷課程大綱.md';
+    a.download = `${getExportBaseName()}.md`;
     a.click();
     URL.revokeObjectURL(url);
 }
@@ -1055,7 +1070,7 @@ function exportSVG() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = '陳仲豪行銷課程大綱_心智圖.svg';
+    a.download = `${getExportBaseName()}_心智圖.svg`;
     a.click();
     URL.revokeObjectURL(url);
 }
@@ -1138,6 +1153,7 @@ function restoreHistoryState(state) {
     if (editor.value !== state.text) {
         editor.value = state.text;
         updateMarkmapWithFolds(state.folds);
+        scheduleAutoSave();
     } else {
         restoreFoldState(mm.state.data, state.folds);
         mm.renderData();
@@ -1323,16 +1339,264 @@ function handleSearchInput(event) {
 }
 
 // ============================================================
+// 本機 JSON 持久化與頁首 / <title> 編輯
+// ============================================================
 
-window.onload = () => {
+const DEFAULT_MINDMAP_DATA = {
+    pageTitle: '未命名心智圖',
+    headerTitle: '未命名心智圖',
+    headerBadge: '分類標籤',
+    headerSubtitle: '可即時編輯、縮放與匯出的動態心智圖系統',
+    markdown: '# 未命名心智圖'
+};
+
+let mindmapMeta = {
+    pageTitle: DEFAULT_MINDMAP_DATA.pageTitle,
+    headerTitle: DEFAULT_MINDMAP_DATA.headerTitle,
+    headerBadge: DEFAULT_MINDMAP_DATA.headerBadge,
+    headerSubtitle: DEFAULT_MINDMAP_DATA.headerSubtitle
+};
+
+let autoSaveTimer = null;
+let saveStatusClearTimer = null;
+
+function setSaveStatus(message, tone = 'neutral', autoClearMs = 0) {
+    clearTimeout(saveStatusClearTimer);
+    const toneClassMap = {
+        neutral: 'text-slate-400 dark:text-slate-400',
+        saving: 'text-amber-500 dark:text-amber-400',
+        success: 'text-emerald-600 dark:text-emerald-400',
+        error: 'text-rose-500 dark:text-rose-400'
+    };
+    const toneClass = toneClassMap[tone] || toneClassMap.neutral;
+
+    const desktopEl = document.getElementById('save-status');
+    const mobileEl = document.getElementById('mobile-save-status');
+    if (desktopEl) {
+        desktopEl.textContent = message;
+        desktopEl.className = `text-[11px] whitespace-nowrap select-none ${toneClass}`;
+    }
+    if (mobileEl) {
+        mobileEl.textContent = message;
+        mobileEl.className = `text-[11px] px-1 min-h-[16px] ${toneClass}`;
+    }
+    if (autoClearMs > 0 && message) {
+        saveStatusClearTimer = setTimeout(() => {
+            if (desktopEl && desktopEl.textContent === message) desktopEl.textContent = '';
+            if (mobileEl && mobileEl.textContent === message) mobileEl.textContent = '';
+        }, autoClearMs);
+    }
+}
+
+function applyMetaToUI() {
+    document.title = mindmapMeta.pageTitle || DEFAULT_MINDMAP_DATA.pageTitle;
+
+    const titleEl = document.getElementById('header-title');
+    if (titleEl) {
+        titleEl.textContent = mindmapMeta.headerTitle || DEFAULT_MINDMAP_DATA.headerTitle;
+    }
+
+    const badgeEl = document.getElementById('header-badge');
+    if (badgeEl) {
+        if (mindmapMeta.headerBadge) {
+            badgeEl.textContent = mindmapMeta.headerBadge;
+            badgeEl.classList.remove('hidden');
+        } else {
+            badgeEl.textContent = '';
+            badgeEl.classList.add('hidden');
+        }
+    }
+
+    const subtitleEl = document.getElementById('header-subtitle');
+    if (subtitleEl) {
+        if (mindmapMeta.headerSubtitle) {
+            subtitleEl.textContent = mindmapMeta.headerSubtitle;
+            subtitleEl.classList.remove('hidden');
+        } else {
+            subtitleEl.textContent = '';
+            subtitleEl.classList.add('hidden');
+        }
+    }
+}
+
+async function loadMindmapData() {
+    let loaded = null;
+    const urls = [`/__load-mindmap-data?t=${Date.now()}`, `./data/mindmap.json?t=${Date.now()}`];
+
+    for (const url of urls) {
+        try {
+            const res = await fetch(url, { cache: 'no-store' });
+            if (res.ok) {
+                loaded = await res.json();
+                break;
+            }
+        } catch {
+            // Try next fallback URL
+        }
+    }
+
+    const data = {
+        ...DEFAULT_MINDMAP_DATA,
+        ...(loaded && typeof loaded === 'object' ? loaded : {})
+    };
+
+    mindmapMeta = {
+        pageTitle: typeof data.pageTitle === 'string' ? data.pageTitle : DEFAULT_MINDMAP_DATA.pageTitle,
+        headerTitle: typeof data.headerTitle === 'string' ? data.headerTitle : DEFAULT_MINDMAP_DATA.headerTitle,
+        headerBadge: typeof data.headerBadge === 'string' ? data.headerBadge : '',
+        headerSubtitle: typeof data.headerSubtitle === 'string' ? data.headerSubtitle : ''
+    };
+
+    applyMetaToUI();
+
+    const editor = document.querySelector('#editor');
+    if (editor) {
+        editor.value = typeof data.markdown === 'string' ? data.markdown : DEFAULT_MINDMAP_DATA.markdown;
+    }
+}
+
+function scheduleAutoSave() {
+    setSaveStatus('未儲存…', 'saving');
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => {
+        saveMindmapToFile();
+    }, 800);
+}
+
+async function saveMindmapToFile() {
+    clearTimeout(autoSaveTimer);
+    const editor = document.querySelector('#editor');
+    const payload = {
+        pageTitle: mindmapMeta.pageTitle,
+        headerTitle: mindmapMeta.headerTitle,
+        headerBadge: mindmapMeta.headerBadge,
+        headerSubtitle: mindmapMeta.headerSubtitle,
+        markdown: editor ? editor.value : ''
+    };
+
+    setSaveStatus('儲存中…', 'saving');
+
+    try {
+        const res = await fetch('/__save-mindmap-data', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setSaveStatus('✅ 已儲存', 'success', 3000);
+    } catch {
+        setSaveStatus('⚠️ 僅限本機 npm run dev 模式寫檔', 'error', 4000);
+    }
+}
+
+function startHeaderInlineEdit(field) {
+    const idMap = {
+        headerTitle: 'header-title',
+        headerBadge: 'header-badge',
+        headerSubtitle: 'header-subtitle'
+    };
+    const targetEl = document.getElementById(idMap[field]);
+    if (!targetEl || targetEl.dataset.editing === 'true') return;
+
+    targetEl.dataset.editing = 'true';
+    const originalValue = mindmapMeta[field] || '';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = originalValue;
+    input.className = field === 'headerTitle'
+        ? 'bg-slate-100 dark:bg-slate-900 border border-indigo-500 rounded px-2 py-0.5 text-sm md:text-base font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 min-w-[160px]'
+        : 'bg-slate-100 dark:bg-slate-900 border border-indigo-500 rounded px-2 py-0.5 text-xs font-normal text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 min-w-[120px]';
+
+    targetEl.classList.add('hidden');
+    targetEl.insertAdjacentElement('afterend', input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = (commit) => {
+        if (finished) return;
+        finished = true;
+        const nextVal = input.value.trim();
+        input.remove();
+        delete targetEl.dataset.editing;
+
+        if (commit) {
+            if (field === 'headerTitle') {
+                mindmapMeta.headerTitle = nextVal || DEFAULT_MINDMAP_DATA.headerTitle;
+            } else {
+                mindmapMeta[field] = nextVal;
+            }
+            applyMetaToUI();
+            if (mindmapMeta[field] !== originalValue) {
+                saveMindmapToFile();
+            }
+        } else {
+            applyMetaToUI();
+        }
+    };
+
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            finish(true);
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            finish(false);
+        }
+    });
+    input.addEventListener('blur', () => finish(true));
+}
+
+function openMetaModal() {
+    const modal = document.getElementById('meta-modal');
+    if (!modal) return;
+    document.getElementById('meta-input-page-title').value = mindmapMeta.pageTitle || '';
+    document.getElementById('meta-input-header-title').value = mindmapMeta.headerTitle || '';
+    document.getElementById('meta-input-header-badge').value = mindmapMeta.headerBadge || '';
+    document.getElementById('meta-input-header-subtitle').value = mindmapMeta.headerSubtitle || '';
+    modal.classList.remove('hidden');
+    document.getElementById('meta-input-page-title').focus();
+    document.getElementById('meta-input-page-title').select();
+}
+
+function closeMetaModal() {
+    const modal = document.getElementById('meta-modal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function submitMetaModal(event) {
+    event.preventDefault();
+    mindmapMeta.pageTitle = document.getElementById('meta-input-page-title').value.trim() || DEFAULT_MINDMAP_DATA.pageTitle;
+    mindmapMeta.headerTitle = document.getElementById('meta-input-header-title').value.trim() || DEFAULT_MINDMAP_DATA.headerTitle;
+    mindmapMeta.headerBadge = document.getElementById('meta-input-header-badge').value.trim();
+    mindmapMeta.headerSubtitle = document.getElementById('meta-input-header-subtitle').value.trim();
+    applyMetaToUI();
+    closeMetaModal();
+    saveMindmapToFile();
+}
+
+// ============================================================
+
+window.onload = async () => {
+    await loadMindmapData();
     formatEditorHeadings();
     initMarkmap();
     setupDragBar();
     switchView(activeViewMode); // 套用預設視圖（心智圖模式）
-    // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 鍵盤快捷鍵
+    // Ctrl+S / Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Esc 鍵盤快捷鍵
     document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            saveMindmapToFile();
+            return;
+        }
+        if (e.key === 'Escape') {
+            closeMetaModal();
+            return;
+        }
         const tag = (e.target.tagName || '').toLowerCase();
-        if (tag === 'input') return; // 搜尋列內不攔截
+        if (tag === 'input') return; // 搜尋列或行內輸入框內不攔截
         if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
             e.preventDefault();
             undo();
