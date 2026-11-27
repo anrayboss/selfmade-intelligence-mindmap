@@ -1463,7 +1463,8 @@ function scheduleAutoSave() {
     }, 800);
 }
 
-async function saveMindmapToFile() {
+async function saveMindmapToFile(options = {}) {
+    const { skipObsidianSync = false } = options;
     clearTimeout(autoSaveTimer);
     const editor = document.querySelector('#editor');
     const payload = {
@@ -1477,14 +1478,20 @@ async function saveMindmapToFile() {
     setSaveStatus('儲存中…', 'saving');
 
     try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (skipObsidianSync) {
+            headers['X-Skip-Obsidian-Sync'] = '1';
+        }
         const res = await fetch('/__save-mindmap-data', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const result = await res.json().catch(() => ({}));
-        if (result.mdError) {
+        if (result.skippedObsidianSync) {
+            setSaveStatus('🔄 已重設（Ob 檔案保留）', 'success', 3500);
+        } else if (result.mdError) {
             setSaveStatus('⚠️ JSON 已存，.md 同步失敗', 'error', 4000);
         } else if (result.mdPath) {
             setSaveStatus('✅ 已儲存 (含 .md)', 'success', 3000);
@@ -1494,6 +1501,38 @@ async function saveMindmapToFile() {
     } catch {
         setSaveStatus('⚠️ 僅限本機 npm run dev 模式寫檔', 'error', 4000);
     }
+}
+
+async function resetMindmapToDefault() {
+    const confirmed = window.confirm(
+        '確定要清除目前所有編輯內容，並將線上心智圖還原為預設乾淨版本嗎？\n（已儲存到 Obsidian 的 .md 檔案不會被刪除或修改）'
+    );
+    if (!confirmed) return;
+
+    clearTimeout(autoSaveTimer);
+    clearTimeout(timeout);
+
+    mindmapMeta = {
+        pageTitle: DEFAULT_MINDMAP_DATA.pageTitle,
+        headerTitle: DEFAULT_MINDMAP_DATA.headerTitle,
+        headerBadge: DEFAULT_MINDMAP_DATA.headerBadge,
+        headerSubtitle: DEFAULT_MINDMAP_DATA.headerSubtitle
+    };
+    applyMetaToUI();
+
+    const editor = document.querySelector('#editor');
+    if (editor) {
+        editor.value = DEFAULT_MINDMAP_DATA.markdown;
+    }
+
+    historyStack = [];
+    historyIndex = -1;
+    updateUndoRedoButtons();
+
+    updateMarkmap(true);
+    setTimeout(pushState, 300);
+
+    await saveMindmapToFile({ skipObsidianSync: true });
 }
 
 function startHeaderInlineEdit(field) {

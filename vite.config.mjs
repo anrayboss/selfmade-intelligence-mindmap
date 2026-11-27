@@ -138,7 +138,8 @@ function localJsonPersistencePlugin(obsidianSyncDir) {
 
           let mdPath = null;
           let mdError = null;
-          if (obsidianSyncDir) {
+          const skipObsidianSync = req.headers['x-skip-obsidian-sync'] === '1';
+          if (obsidianSyncDir && !skipObsidianSync) {
             try {
               mdPath = syncObsidianMarkdown(obsidianSyncDir, prevData, parsed);
             } catch (err) {
@@ -148,7 +149,7 @@ function localJsonPersistencePlugin(obsidianSyncDir) {
 
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.statusCode = 200;
-          res.end(JSON.stringify({ ok: true, path: DATA_REL_PATH, mdPath, mdError }));
+          res.end(JSON.stringify({ ok: true, path: DATA_REL_PATH, mdPath, mdError, skippedObsidianSync: skipObsidianSync }));
         } catch (err) {
           res.statusCode = 400;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
